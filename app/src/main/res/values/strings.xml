@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Rubik 3x3 Solver</string>
+    <string name="nav_solver">3D Solver</string>
+    <string name="nav_patterns">Patterns</string>
+    <string name="nav_notation">Notation</string>
+    <string name="nav_guide">Guide</string>
+    <string name="action_solve">Solve</string>
+    <string name="action_solving">Finding optimal solution…</string>
+    <string name="action_scramble">Scramble</string>
+    <string name="action_clear">Clear to paint</string>
+    <string name="action_reset">Reset</string>
+    <string name="cd_toggle_sound">Toggle magnetic snap sound</string>
+    <string name="cd_toggle_labels">Toggle face labels</string>
+    <string name="cd_toggle_arrows">Toggle turn direction arrows</string>
+    <string name="cd_toggle_magnets">Toggle magnet cutaway view</string>
+    <string name="cd_toggle_paint">Toggle 3D direct sticker painting</string>
+    <string name="cd_restart">Restart solution</string>
+    <string name="cd_prev_step">Previous step</string>
+    <string name="cd_next_step">Next step</string>
+    <string name="cd_jump_end">Jump to end</string>
+    <string name="cd_play_pause">Autoplay or pause solution</string>
+</resources>

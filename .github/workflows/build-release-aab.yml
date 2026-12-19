@@ -1,0 +1,105 @@
+name: Build Signed Release AAB
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-aab:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify signing secrets are configured
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Missing secret ANDROID_KEYSTORE_BASE64"; missing=1; fi
+          if [ -z "$KEYSTORE_PASS" ]; then echo "::error::Missing secret ANDROID_KEYSTORE_PASSWORD"; missing=1; fi
+          if [ -z "$KEY_ALIAS" ]; then echo "::error::Missing secret ANDROID_KEY_ALIAS"; missing=1; fi
+          if [ -z "$KEY_PASS" ]; then echo "::error::Missing secret ANDROID_KEY_PASSWORD"; missing=1; fi
+          exit $missing
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK 36 is installed
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Ensure placeholder debug.keystore exists for Gradle build
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build release bundle
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:bundleRelease --no-daemon
+
+      - name: Decode release keystore and re-sign AAB
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/upload-keystore.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+
+          INPUT_AAB="app/build/outputs/bundle/release/app-release.aab"
+          OUTPUT_AAB="$RUNNER_TEMP/app-release-signed.aab"
+          cp "$INPUT_AAB" "$OUTPUT_AAB"
+
+          # Strip the debug signature files while keeping META-INF resources intact
+          zip -d "$OUTPUT_AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+
+          # Re-sign the AAB with the release upload keystore
+          jarsigner \
+            -sigalg SHA256withRSA \
+            -digestalg SHA-256 \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass:env KEYSTORE_PASS \
+            -keypass:env KEY_PASS \
+            "$OUTPUT_AAB" \
+            "$KEY_ALIAS"
+
+          jarsigner -verify "$OUTPUT_AAB"
+
+          # Copy final artifact to workspace output folder
+          mkdir -p dist-aab
+          cp "$OUTPUT_AAB" dist-aab/app-release-signed.aab
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload-keystore.jks"
+
+      - name: Upload signed AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-signed-aab
+          path: dist-aab/app-release-signed.aab
+          if-no-files-found: error
+          retention-days: 14
