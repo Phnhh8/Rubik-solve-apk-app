@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       store_password:
-        description: 'Keystore & key password (use a strong password, min 6 chars)'
+        description: 'Skibidik (use a strong password, min 6 chars)'
         required: true
         type: string
       key_alias:
