@@ -1,10 +1,6 @@
 name: Build Signed Release AAB
 
 on:
-  push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 permissions:
@@ -70,12 +66,12 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build release bundle
+      - name: Build release bundle and APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:bundleRelease --no-daemon
+          ./gradlew :app:bundleRelease :app:assembleRelease --no-daemon
 
-      - name: Decode release keystore and re-sign AAB
+      - name: Decode release keystore and re-sign AAB & APK
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -86,14 +82,13 @@ jobs:
           KEYSTORE_PATH="$RUNNER_TEMP/upload-keystore.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
 
+          mkdir -p dist-release
+
+          # Re-sign AAB for Google Play
           INPUT_AAB="app/build/outputs/bundle/release/app-release.aab"
           OUTPUT_AAB="$RUNNER_TEMP/app-release-signed.aab"
           cp "$INPUT_AAB" "$OUTPUT_AAB"
-
-          # Strip the debug signature files while keeping META-INF resources intact
           zip -d "$OUTPUT_AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
-
-          # Re-sign the AAB with the release upload keystore
           jarsigner \
             -sigalg SHA256withRSA \
             -digestalg SHA-256 \
@@ -102,12 +97,27 @@ jobs:
             -keypass:env KEY_PASS \
             "$OUTPUT_AAB" \
             "$KEY_ALIAS"
-
           jarsigner -verify "$OUTPUT_AAB"
+          cp "$OUTPUT_AAB" dist-release/app-release-signed.aab
 
-          # Copy final artifact to workspace output folder
-          mkdir -p dist-aab
-          cp "$OUTPUT_AAB" dist-aab/app-release-signed.aab
+          # Re-sign APK for direct phone installation
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$SDK/build-tools/36.0.0"
+          INPUT_APK="app/build/outputs/apk/release/app-release.apk"
+          STRIPPED_APK="$RUNNER_TEMP/app-release-unsigned.apk"
+          ALIGNED_APK="$RUNNER_TEMP/app-release-aligned.apk"
+          SIGNED_APK="dist-release/RubikSolver3D-release.apk"
+          cp "$INPUT_APK" "$STRIPPED_APK"
+          zip -d "$STRIPPED_APK" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$STRIPPED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass "env:KEYSTORE_PASS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "env:KEY_PASS" \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" verify "$SIGNED_APK"
 
       - name: Clean up decoded keystore
         if: always()
@@ -117,6 +127,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-release-signed-aab
-          path: dist-aab/app-release-signed.aab
+          path: dist-release/app-release-signed.aab
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubik-solver-release-apk
+          path: dist-release/RubikSolver3D-release.apk
           if-no-files-found: error
           retention-days: 14
