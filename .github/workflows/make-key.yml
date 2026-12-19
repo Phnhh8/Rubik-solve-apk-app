@@ -1,0 +1,55 @@
+name: Make Keystore
+
+on:
+  workflow_dispatch:
+    inputs:
+      store_password:
+        description: 'Keystore & key password (use a strong password, min 6 chars)'
+        required: true
+        type: string
+      key_alias:
+        description: 'Key alias'
+        required: true
+        default: 'key0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Keystore
+        env:
+          KEYSTORE_PASS: ${{ inputs.store_password }}
+          KEY_ALIAS: ${{ inputs.key_alias }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keystore-out"
+          KEYSTORE_PATH="$RUNNER_TEMP/keystore-out/release.jks"
+          B64_PATH="$RUNNER_TEMP/keystore-out/release.jks.base64.txt"
+
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE_PATH" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias "$KEY_ALIAS" \
+            -storepass:env KEYSTORE_PASS \
+            -keypass:env KEYSTORE_PASS \
+            -dname "CN=App, OU=Dev, O=Org, L=City, S=State, C=VN"
+
+          base64 -w 0 "$KEYSTORE_PATH" > "$B64_PATH"
+
+      - name: Upload keystore artifact (private — download and save safely)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-keystore-bundle
+          path: ${{ runner.temp }}/keystore-out/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Clean up temporary keystore files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keystore-out"
